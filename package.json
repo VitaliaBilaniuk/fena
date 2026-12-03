@@ -1,0 +1,17 @@
+{
+  "name": "fena-orders",
+  "private": true,
+  "workspaces": ["server", "web"],
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run db:migrate -w server",
+    "db:seed": "npm run db:seed -w server",
+    "dev:api": "npm run dev:api -w server",
+    "dev:worker": "npm run dev:worker -w server",
+    "dev:web": "npm run dev -w web",
+    "test": "npm test -w server && npm test -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  }
+}
