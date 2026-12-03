@@ -6,7 +6,7 @@ import type { OrderQueries } from './order-queries.js';
 import type { OrdersService } from './orders.service.js';
 
 const OrderRequestBody = z.object({
-  email: z.email().max(254),
+  email: z.string().trim().pipe(z.email().max(254)),
   items: z
     .array(
       z.object({

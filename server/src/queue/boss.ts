@@ -74,8 +74,9 @@ export function createBoss(connectionString: string, role: BossRole): PgBoss {
 export async function ensureQueues(boss: PgBoss): Promise<void> {
   const existing = new Set((await boss.getQueues()).map((q) => q.name));
   for (const { name, ...options } of QUEUE_DEFINITIONS) {
-    if (existing.has(name)) await boss.updateQueue(name, options);
-    else await boss.createQueue(name, options);
+    if (!existing.has(name)) await boss.createQueue(name, options);
+    // Re-running migrations applies changed retry policies to existing queues.
+    else if (Object.keys(options).length > 0) await boss.updateQueue(name, options);
   }
 }
 
