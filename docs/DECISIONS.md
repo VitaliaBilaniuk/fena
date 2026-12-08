@@ -29,6 +29,7 @@ These cases are covered by concurrent integration tests.
 
 | Area | Assumption |
 |---|---|
+| Initial data | No data file came with the brief, so I generated a seed set in the given structures (`server/src/db/seed-data.ts`), chosen to exercise the edge cases: a missing currency price, 1 unit of stock, a backorderable product, an expired coupon, category coupons, and a GB customer paying in EUR. Coupons are stored in their own table so they can be reserved and redeemed under row locks. |
 | Customer | Identified by email, case-insensitively and with whitespace trimmed. Unknown email → order rejected (`422 CUSTOMER_NOT_FOUND`). |
 | Currency | The order is charged in the customer's `orderCurrency`. A product without a price in that currency can't be ordered by that customer. Currency and delivery country are independent (a GB customer may pay in EUR). |
 | VAT | Standard rate of the **delivery country**: GB 20%, IE 23%. Applied to the price **after** discount. Rounded per line, half-up. |

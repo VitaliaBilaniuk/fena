@@ -1,43 +1,46 @@
 # AI-assisted development
 
-I used **Claude Code** (an agentic coding assistant running in my terminal) throughout: requirements analysis, research, implementation, testing and review. I made the product and architecture decisions, reviewed the output, and verified behaviour by running the system. Below is how it was used at each stage, with representative excerpts.
+I used **Claude Code** (an agentic coding assistant in the terminal) as an implementation partner. I owned the requirements, architecture decisions and final review. The assistant drafted code, tests and docs, researched library APIs, and produced evidence (test runs, logs, screenshots) for me to check.
 
-## 1. Analysing requirements and planning
+## How I worked with it
 
-I gave the assistant the full assessment PDF and asked it to read it carefully before writing any code. Instead of starting to code, it raised the decisions that were genuinely open:
+*Prompts are lightly edited for readability; the substance is unchanged.*
 
-> **AI:** The PDF says customers and products are "provided as initial data", but there's no data file in Downloads. Did Fena send you a JSON/CSV of customers and products separately?
-> **Me:** No, generate it.
+**1. Requirements first, no code yet.**
+> "Here is the full assessment. Read it very carefully and cover every requirement. Before writing code, list anything that's ambiguous or that needs a decision from me."
 
-> **AI:** Which infrastructure approach for background work (10-min expiry, confirmation emails with retries, refunds)?
-> – *Postgres + pg-boss:* one infra component; jobs are queued in the same DB transaction as the order change (transactional outbox for free) …
-> – *Postgres + Redis/BullMQ:* … needs an outbox table to avoid losing jobs if Redis is down after the DB commit.
-> **Me:** Postgres + pg-boss.
+It came back with the open questions, and I made the calls:
+- **Data:** generate a seed set covering the edge cases (a missing EUR price, 1 unit of stock, a backorderable product, an expired coupon, a GB customer paying in EUR).
+- **Infrastructure:** I chose **Postgres + pg-boss** over Redis/BullMQ. A job is inserted in the same transaction as the order change, so an expiry or email can't get lost between "DB committed" and "queued".
+- **Business rules:** currency from the customer, VAT on the post-discount price, stock and coupon reserved while the order is pending. These are recorded in [DECISIONS.md](DECISIONS.md).
 
-It then turned the data structures into explicit business rules for me to review before implementation. For example: the order currency comes from the customer's `orderCurrency`, and a missing price means the product can't be ordered; VAT follows `deliveryCountry` and applies after the discount; stock is reserved at creation and released on expiry; coupons are single-use and reserved while an order is pending. These became the assumptions table in [DECISIONS.md](DECISIONS.md).
+**2. Verify the core assumption before building on it.**
+> "The design depends on enqueueing a pg-boss job inside my own Kysely transaction. Confirm this in the v12 type definitions, not from memory."
 
-## 2. Research and exploring technical options
+This turned up the built-in `fromKysely` adapter. The same check on the libraries' Node requirements led me to move the project to Node 24 LTS.
 
-- **Toolchain:** it checked the `engines` field of the current pg-boss, Kysely and Vitest releases, found they need Node ≥ 22, and noted that Node 20 reached end-of-life in April 2026. We moved the project to Node 24 LTS (`.nvmrc`) instead of pinning old library versions.
-- **Verifying the core mechanism before relying on it:** the whole design depends on inserting a job inside my own DB transaction. Rather than trusting memory, the assistant read pg-boss v12's type definitions to confirm that `send()` accepts a per-call `db` option. It found a built-in `fromKysely` adapter, which replaced the adapter it had just written by hand.
+**3. Build in milestones, run every piece.**
+> "Implement the backend first. After each flow, start the API and worker with a 20-second payment window and exercise it with curl: replay, last unit of stock, coupon in use, failed then successful payment, expiry, payment after expiry, refund."
 
-## 3. Implementation
+**4. Make it prove the hard parts.**
+> "Write integration tests against a real Postgres for the races: five concurrent checkouts for the last unit, payment vs expiry, duplicate submissions. Run the suite several times to show they're stable."
 
-The assistant wrote most of the code in reviewable milestones (backend → tests → frontend → docs), each one committed separately. After writing a piece it ran it before moving on. For example, it started the API and worker with a 20-second payment window and exercised every flow with `curl`: quote, create, an idempotent replay, the last unit of stock, a coupon already in use, a failed then successful payment, expiry, payment after expiry, and a refund.
+> "Kill the worker while an email is in retry, show me the job in Postgres, restart it, and show me the email gets delivered."
 
-## 4. Reviewing, validating and improving
+**5. Review it myself.**
+> "Walk me through the code module by module."
 
-Several issues were found and fixed this way, some by the assistant reviewing its own code and some by tests:
+> "What happens if a customer pays at 9:59.9 and expiry fires at 10:00.0? If the email provider is down for 30 minutes? Why lock products in id order?"
 
-- **Self-review: pagination bug.** Right after writing the order list query, it flagged that Postgres timestamps have microsecond precision while JS `Date` has milliseconds, so a cursor built from a `Date` could skip or duplicate rows. Fixed by keeping the cursor as the exact DB value and using a row comparison `(created_at, id) < (…)`.
-- **Self-review: simpler locking.** It removed `SKIP LOCKED` from the expiry check. Waiting on the lock is deterministic, because Postgres re-evaluates the `WHERE` against the committed row, so an order paid a moment earlier is simply not selected. That is easier to reason about and to explain.
-- **Caught by tests:** a pasted email with surrounding spaces was rejected before the service could trim it (fixed in the Zod schema). Re-running `db:migrate` crashed on dead-letter queues with no options (`updateQueue` with an empty object), which would have broken every second deploy.
-- **Flakiness check:** the suite includes deliberate race tests (five concurrent checkouts for the last unit, payment vs expiry, duplicate submissions), so it ran the suite three extra times to confirm they're stable.
-- **Restart resilience, proven:** after a simulated email failure it killed the worker, confirmed the job was persisted in `retry` state in Postgres, restarted the worker, and watched the email get delivered 3 seconds later.
-- **UI at real device sizes:** it drove the full purchase flow in headless Chrome at 390 px and 1280 px, checked for horizontal overflow and console errors, looked at the screenshots, and fixed the layout issues it found (button sizing, spacing, a missing favicon causing a 404).
+The second question exposed a real gap. The code claimed about an hour of email retries, but pg-boss's backoff formula gave only ~41–51 minutes. I had the limit raised to 12 retries (~61–71 minutes) and the comment corrected.
 
-## 5. How I kept ownership
+## What review and tests caught
 
-- I made the open decisions (seed data, infrastructure approach, scope and timeline). The assistant proposed options with trade-offs; it didn't choose for me.
-- Every architectural choice is written down with its trade-off ([DECISIONS.md](DECISIONS.md)), so it can be challenged and defended. Known limitations are stated rather than hidden.
-- Verification relied on evidence (tests against a real database, end-to-end runs, screenshots) rather than on the assistant saying something worked.
+- **Pagination.** The cursor lost Postgres's microsecond precision when it went through a JS `Date`, which could skip or repeat rows. It now keeps the exact DB value.
+- **Input.** A pasted email with spaces around it was rejected before trimming.
+- **Deploys.** Re-running migrations crashed on dead-letter queues, which would have broken every second deploy.
+- **UI.** Layout issues showed up at a 390 px phone width in headless Chrome.
+
+## Ownership
+
+Every open decision was mine, and each one is written down with its trade-off. I accepted evidence, not assertions, and when the assistant's own numbers were wrong, the evidence is what showed it.
