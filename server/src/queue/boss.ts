@@ -40,8 +40,10 @@ export const QUEUE_DEFINITIONS: QueueDefinition[] = [
   { name: QUEUES.ordersExpireOverdue, retryLimit: 0, expireInSeconds: 120 },
   {
     name: QUEUES.emailSend,
-    // ~5s, 10s, 20s ... capped at 10 minutes; gives a provider outage ~1h to recover.
-    retryLimit: 10,
+    // pg-boss delay for retry n is min(600s, 5s * 2^n * (1 + random)): ~5-10s, 10-20s, 20-40s ...
+    // capped at 10 minutes. 12 retries span ~61-71 minutes, so a provider outage of up to
+    // ~1 hour is absorbed before the job is dead-lettered (and even then it can be re-sent).
+    retryLimit: 12,
     retryDelay: 5,
     retryBackoff: true,
     retryDelayMax: 600,
